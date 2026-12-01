@@ -1,0 +1,531 @@
+<?php
+
+defined('ABSPATH') || exit;
+
+final class Kepixel_WC_Plugin {
+    private static ?self $instance = null;
+
+    public static function instance(): self {
+        return self::$instance ??= new self();
+    }
+
+    public function boot(): void {
+        Kepixel_WC_Migration::boot();
+        add_action('init', [$this, 'register_settings']);
+        add_action('admin_menu', [$this, 'admin_menu']);
+
+        add_action('wp_login', [$this, 'mark_login'], 10, 2);
+        add_action('user_register', [$this, 'mark_signup'], 10, 1);
+
+        if (class_exists('WooCommerce')) {
+            Kepixel_WC_Attribution::boot();
+            Kepixel_WC_Server_Events::boot();
+        }
+
+        if (is_admin()) return;
+
+        add_action('wp_head', [$this, 'print_loader'], 1);
+        add_action('wp_body_open', [$this, 'print_noscript'], 1);
+        add_action('wp_enqueue_scripts', [$this, 'enqueue_assets'], 30);
+        add_action('wp_footer', [$this, 'print_page_events'], 20);
+
+        if (class_exists('WooCommerce')) {
+            add_filter('woocommerce_loop_add_to_cart_args', [$this, 'loop_button_data'], 20, 2);
+            add_action('woocommerce_after_add_to_cart_button', [$this, 'single_product_data']);
+            add_filter('woocommerce_cart_item_remove_link', [$this, 'remove_link_data'], 20, 2);
+        }
+    }
+
+    /*
+     * Registered on init (it used to be admin_init only) so the setting is also
+     * readable/writable through WordPress core's own /wp/v2/settings REST
+     * route. Core gates that route on manage_options, and the plugin's own
+     * sanitize() still runs on every write. This is how the KePixel
+     * dashboard's one-click connect fills in these values after the site
+     * owner approves the connection.
+     */
+    public function register_settings(): void {
+        register_setting('kepixel_wc', Kepixel_WC_Settings::OPTION, [
+            'type' => 'object',
+            'sanitize_callback' => [Kepixel_WC_Settings::class, 'sanitize'],
+            'default' => Kepixel_WC_Settings::defaults(),
+            'show_in_rest' => ['schema' => Kepixel_WC_Settings::rest_schema()],
+        ]);
+    }
+
+    public function admin_menu(): void {
+        add_options_page('KePixel Tracking', 'KePixel Tracking', 'manage_options', 'kepixel-wc', [$this, 'settings_page']);
+    }
+
+    public function settings_page(): void {
+        if (!current_user_can('manage_options')) return;
+        $s = Kepixel_WC_Settings::all();
+        $fields = [
+            'gtm_container_id' => 'Web GTM Container ID',
+            'workspace_id' => 'Workspace ID',
+            'client_id' => 'Client ID',
+            'site_id' => 'Site ID',
+            'source_id' => 'Source ID',
+            'runtime_binding_id' => 'Runtime Binding ID',
+        ];
+        echo '<div class="wrap"><h1>KePixel Server-Side Tracking for WooCommerce</h1><p>Version ' . esc_html(KEPIXEL_WC_VERSION) . '</p><form method="post" action="options.php">';
+        settings_fields('kepixel_wc');
+        echo '<table class="form-table"><tr><th>Enable</th><td><label><input type="checkbox" name="' . esc_attr(Kepixel_WC_Settings::OPTION) . '[enabled]" value="1" ' . checked($s['enabled'], '1', false) . '> Enable KePixel</label></td></tr>';
+        foreach ($fields as $key => $label) {
+            echo '<tr><th><label for="kepixel_' . esc_attr($key) . '">' . esc_html($label) . '</label></th><td><input class="regular-text" id="kepixel_' . esc_attr($key) . '" name="' . esc_attr(Kepixel_WC_Settings::OPTION) . '[' . esc_attr($key) . ']" value="' . esc_attr($s[$key]) . '" autocomplete="off"></td></tr>';
+        }
+        $feature_labels = [
+            'track_forms' => 'Forms and lead submissions',
+            'track_contact_clicks' => 'WhatsApp, phone and email clicks',
+            'track_downloads' => 'File downloads',
+            'track_wishlist' => 'Wishlist events',
+            'track_promotions' => 'Promotion view/select events',
+            'track_business_events' => 'Coupon, checkout error and payment failure events',
+        ];
+        foreach ($feature_labels as $key => $label) {
+            echo '<tr><th>' . esc_html($label) . '</th><td><label><input type="checkbox" name="' . esc_attr(Kepixel_WC_Settings::OPTION) . '[' . esc_attr($key) . ']" value="1" ' . checked($s[$key], '1', false) . '> Enabled</label></td></tr>';
+        }
+        echo '</table>';
+        submit_button();
+        echo '</form></div>';
+    }
+
+    public function print_loader(): void {
+        if (!Kepixel_WC_Settings::configured()) return;
+        $id = Kepixel_WC_Settings::clean_gtm(Kepixel_WC_Settings::all()['gtm_container_id']);
+        // wordpress.org: inline JS goes through wp_print_inline_script_tag()
+        // (CSP-nonce filters, attribute escaping) instead of a raw <script>.
+        ob_start();
+        ?>
+(function(w,d,s,l,i){
+  'use strict';
+
+  var PREVIEW_KEY='__kpx_gtm_preview_session_v1';
+  var PREVIEW_TTL=7200000;
+  var PARAMS=['gtm_debug','gtm_auth','gtm_preview','gtm_cookies_win'];
+
+  function safeSessionGet(){
+    try{
+      var raw=w.sessionStorage.getItem(PREVIEW_KEY);
+      if(!raw)return null;
+      var value=JSON.parse(raw);
+      if(!value||typeof value!=='object'||!value.saved_at||Date.now()-value.saved_at>PREVIEW_TTL){
+        w.sessionStorage.removeItem(PREVIEW_KEY);
+        return null;
+      }
+      return value;
+    }catch(e){return null;}
+  }
+
+  function safeSessionSet(value){
+    try{w.sessionStorage.setItem(PREVIEW_KEY,JSON.stringify(value));}catch(e){}
+  }
+
+  function currentPreview(){
+    var url;
+    try{url=new URL(w.location.href);}catch(e){return null;}
+    var result={saved_at:Date.now(),params:{}},found=false;
+    PARAMS.forEach(function(name){
+      var value=url.searchParams.get(name);
+      if(value!==null&&value!==''){
+        result.params[name]=value;
+        found=true;
+      }
+    });
+    return found?result:null;
+  }
+
+  function restorePreview(){
+    var live=currentPreview();
+    if(live){
+      safeSessionSet(live);
+      return live;
+    }
+    var stored=safeSessionGet();
+    if(!stored||!stored.params)return null;
+    try{
+      var url=new URL(w.location.href),changed=false;
+      PARAMS.forEach(function(name){
+        if(stored.params[name]&&!url.searchParams.has(name)){
+          url.searchParams.set(name,stored.params[name]);
+          changed=true;
+        }
+      });
+      if(changed&&w.history&&typeof w.history.replaceState==='function'){
+        w.history.replaceState(w.history.state,d.title,url.toString());
+      }
+    }catch(e){}
+    return stored;
+  }
+
+  function addPreviewToUrl(raw){
+    var stored=safeSessionGet();
+    if(!stored||!stored.params)return raw;
+    try{
+      var url=new URL(raw,w.location.href);
+      if(url.origin!==w.location.origin)return raw;
+      PARAMS.forEach(function(name){
+        if(stored.params[name]&&!url.searchParams.has(name)){
+          url.searchParams.set(name,stored.params[name]);
+        }
+      });
+      return url.toString();
+    }catch(e){return raw;}
+  }
+
+  restorePreview();
+
+  d.addEventListener('click',function(event){
+    var node=event.target;
+    while(node&&node.nodeType===1&&node.tagName!=='A')node=node.parentNode;
+    if(!node||node.tagName!=='A'||!node.href||node.hasAttribute('download'))return;
+    var href=node.getAttribute('href')||'';
+    if(!href||href.charAt(0)==='#'||/^mailto:|^tel:|^javascript:/i.test(href))return;
+    var updated=addPreviewToUrl(node.href);
+    if(updated!==node.href)node.href=updated;
+  },true);
+
+  d.addEventListener('submit',function(event){
+    var form=event.target;
+    if(!form||form.tagName!=='FORM')return;
+    var stored=safeSessionGet();
+    if(!stored||!stored.params)return;
+    try{
+      var action=new URL(form.action||w.location.href,w.location.href);
+      if(action.origin!==w.location.origin)return;
+      PARAMS.forEach(function(name){
+        if(!stored.params[name])return;
+        var existing=form.querySelector('input[name="'+name+'"]');
+        if(existing){existing.value=stored.params[name];return;}
+        var input=d.createElement('input');
+        input.type='hidden';
+        input.name=name;
+        input.value=stored.params[name];
+        input.setAttribute('data-kpx-preview-param','1');
+        form.appendChild(input);
+      });
+    }catch(e){}
+  },true);
+
+  w.__kepixelLoaderV220=w.__kepixelLoaderV220||{};
+  if(w.__kepixelLoaderV220[i])return;
+  w.__kepixelLoaderV220[i]='loading';
+  w[l]=w[l]||[];
+  w[l].push({'gtm.start':Date.now(),event:'gtm.js','kpx.loader':'v2.2.0'});
+  var j=d.createElement(s),f=d.getElementsByTagName(s)[0];
+  j.async=true;
+  j.src='https://www.googletagmanager.com/gtm.js?id='+encodeURIComponent(i);
+  j.setAttribute('data-kpx-gtm-script','v2.2.0');
+  j.setAttribute('data-kpx-container',i);
+  j.onload=function(){w.__kepixelLoaderV220[i]='loaded';};
+  j.onerror=function(){w.__kepixelLoaderV220[i]='error';};
+  (f&&f.parentNode?f.parentNode:d.head||d.documentElement).insertBefore(j,f||null);
+})(window,document,'script','dataLayer',<?php echo wp_json_encode($id, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
+        <?php
+        $loader = (string) ob_get_clean();
+        wp_print_inline_script_tag($loader, ['data-kpx-loader' => 'v2.2.0', 'data-kpx-container' => $id]);
+    }
+
+    public function print_noscript(): void {
+        if (!Kepixel_WC_Settings::configured()) return;
+        $id = Kepixel_WC_Settings::clean_gtm(Kepixel_WC_Settings::all()['gtm_container_id']);
+        echo '<noscript data-kpx-noscript="v2.2.0"><iframe src="https://www.googletagmanager.com/ns.html?id=' . esc_attr($id) . '" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>';
+    }
+
+    public function enqueue_assets(): void {
+        if (!Kepixel_WC_Settings::configured()) return;
+        wp_enqueue_script('kepixel-wc-tracker', KEPIXEL_WC_URL . 'assets/js/tracker.js', ['jquery'], KEPIXEL_WC_VERSION, true);
+        wp_localize_script('kepixel-wc-tracker', 'KEPIXEL_WC', [
+            'currency' => class_exists('WooCommerce') ? get_woocommerce_currency() : '',
+            'identity' => Kepixel_WC_Settings::identity(),
+            'version' => KEPIXEL_WC_VERSION,
+            'is_checkout' => function_exists('is_checkout') && is_checkout() && !is_order_received_page(),
+            'is_cart' => function_exists('is_cart') && is_cart(),
+            'user_data' => Kepixel_WC_Data::customer_data(),
+            'features' => Kepixel_WC_Settings::features(),
+            'cart' => [
+                'currency' => class_exists('WooCommerce') ? get_woocommerce_currency() : '',
+                'value' => function_exists('WC') && WC()->cart ? (float) WC()->cart->get_total('edit') : 0,
+                'items' => class_exists('WooCommerce') ? Kepixel_WC_Data::cart_items() : [],
+            ],
+        ]);
+    }
+
+    public function print_page_events(): void {
+        if (!Kepixel_WC_Settings::configured()) return;
+
+        $events = [Kepixel_WC_Data::envelope('page_view', [], [
+            'page' => [
+                'location' => esc_url_raw(home_url(add_query_arg([], $GLOBALS['wp']->request ?? ''))),
+                'title' => wp_get_document_title(),
+                'referrer' => wp_get_referer() ?: '',
+            ],
+        ])];
+
+        if (is_search()) {
+            $events[] = Kepixel_WC_Data::envelope('search', [], [
+                'search_term' => sanitize_text_field((string) get_search_query()),
+            ]);
+        }
+
+        if (is_user_logged_in()) {
+            $uid = get_current_user_id();
+            $login_token = Kepixel_WC_Migration::take_user_flag($uid, '_kepixel_emit_login_v21');
+            if ($login_token !== '') {
+                // Each wp_login stores its own token (mark_login), so every
+                // real login gets its own event_id while a re-render of the
+                // same login keeps it. A pre-rc.9 pending flag ('1') has no
+                // per-login token and gets a per-view id instead of the old
+                // 'user:<id>:login' key, which was identical for every login
+                // of that user forever (all but the first were deduped).
+                $login_key = $login_token === '1' ? '' : 'user:' . $uid . ':login:' . $login_token;
+                $events[] = Kepixel_WC_Data::envelope('login', [], ['method' => 'wordpress'], $login_key);
+            }
+            if (Kepixel_WC_Migration::take_user_flag($uid, '_kepixel_emit_signup_v21') === '1') {
+                $events[] = Kepixel_WC_Data::envelope('sign_up', [], ['method' => 'wordpress'], 'user:' . $uid . ':signup');
+            }
+        }
+
+        if (class_exists('WooCommerce')) {
+            if (is_product()) {
+                $product = wc_get_product(get_queried_object_id());
+                if ($product instanceof WC_Product) {
+                    $events[] = Kepixel_WC_Data::envelope('view_item', [
+                        'currency' => get_woocommerce_currency(),
+                        'value' => (float) wc_get_price_to_display($product),
+                        'items' => [Kepixel_WC_Data::item($product)],
+                    ]);
+                }
+            }
+
+            if (is_shop() || is_product_category() || is_product_tag() || is_search()) {
+                global $wp_query;
+                $items = [];
+                $index = 1;
+                foreach ((array) ($wp_query->posts ?? []) as $post) {
+                    $product = wc_get_product($post->ID ?? 0);
+                    if ($product instanceof WC_Product) $items[] = Kepixel_WC_Data::item($product, 1, $index++);
+                }
+                if ($items) {
+                    $name = is_search() ? 'Search results' : (is_shop() ? 'Shop' : single_term_title('', false));
+                    $events[] = Kepixel_WC_Data::envelope('view_item_list', [
+                        'currency' => get_woocommerce_currency(),
+                        'item_list_id' => sanitize_title((string) $name),
+                        'item_list_name' => (string) $name,
+                        'items' => $items,
+                    ]);
+                }
+            }
+
+            if (is_cart()) {
+                $events[] = Kepixel_WC_Data::envelope('view_cart', [
+                    'currency' => get_woocommerce_currency(),
+                    'value' => WC()->cart ? (float) WC()->cart->get_cart_contents_total() : 0,
+                    'items' => Kepixel_WC_Data::cart_items(),
+                ]);
+            }
+
+            if (
+                is_checkout()
+                && !is_order_received_page()
+                && function_exists('WC')
+                && WC()->cart
+                && !WC()->cart->is_empty()
+            ) {
+                $events[] = Kepixel_WC_Data::envelope('begin_checkout', [
+                    'currency' => get_woocommerce_currency(),
+                    'value' => (float) WC()->cart->get_total('edit'),
+                    'coupon' => implode(',', WC()->cart->get_applied_coupons()),
+                    'items' => Kepixel_WC_Data::cart_items(),
+                ]);
+            }
+
+            $order_id = 0;
+            $order_context = '';
+            if (is_order_received_page()) {
+                $order_id = absint(get_query_var('order-received'));
+                $order_context = 'order_received';
+            } elseif (function_exists('is_wc_endpoint_url') && is_wc_endpoint_url('view-order')) {
+                $order_id = absint(get_query_var('view-order'));
+                $order_context = 'view_order';
+            } elseif (function_exists('is_wc_endpoint_url') && is_wc_endpoint_url('order-pay')) {
+                $order_id = absint(get_query_var('order-pay'));
+                $order_context = 'order_pay';
+            }
+
+            $order = $order_id ? wc_get_order($order_id) : false;
+            if ($order instanceof WC_Order && $this->can_expose_order($order)) {
+                $items = Kepixel_WC_Data::order_items($order);
+                $order_user_data = Kepixel_WC_Data::order_customer_data($order);
+                $order_attribution = Kepixel_WC_Attribution::get_order_attribution($order);
+
+                // R32/GA4 accuracy fix: previously fired for ANY status not
+                // yet failed/cancelled/trash, including 'pending'/'on-hold'
+                // -- an order that later gets cancelled had already fired a
+                // browser purchase with no way to retract it from GA4
+                // (confirmed root cause of DawaDose's 283-vs-227, +25%,
+                // purchase overcount; see class-kepixel-wc-server-events.php's
+                // own comment). Now requires the order to already be a real
+                // confirmed sale (processing/completed) at the moment the
+                // thank-you page renders. A pending/on-hold order that later
+                // gets confirmed still gets counted -- via
+                // Kepixel_WC_Server_Events::deliver_purchase()'s server-side
+                // fire on the real status transition, sharing this same
+                // deterministic event_id/transaction_id so the two never
+                // double-count.
+                // rc.12 (CTO 2026-11-19): the processing/completed-only gate
+                // above is only safe when the server-side purchase can really
+                // fire later for a pending/on-hold order (COD, bank transfer).
+                // On a site where it cannot (no granted server consent -- the
+                // default), keep rc.9's behaviour so those orders are never
+                // silently dropped from Meta/Google/Snap/GA4.
+                $is_confirmed = $order->has_status(['processing', 'completed']);
+                $server_can_follow_up = Kepixel_WC_Server_Events::can_deliver();
+                if ($order_context === 'order_received' && ($is_confirmed || (!$server_can_follow_up && !$order->has_status(['failed', 'cancelled', 'trash'])))) {
+                    $events[] = Kepixel_WC_Data::envelope('purchase', [
+                        'transaction_id' => (string) $order->get_order_number(),
+                        'currency' => $order->get_currency(),
+                        'value' => (float) $order->get_total(),
+                        'tax' => (float) $order->get_total_tax(),
+                        'shipping' => (float) $order->get_shipping_total(),
+                        'coupon' => implode(',', $order->get_coupon_codes()),
+                        'items' => $items,
+                    ], array_filter([
+                        'user_data' => $order_user_data,
+                        'attribution' => $order_attribution,
+                    ]), 'order:' . $order->get_id());
+
+                    if ($this->order_has_booking($order)) {
+                        $events[] = Kepixel_WC_Data::envelope('booking_confirmed', [
+                            'transaction_id' => (string) $order->get_order_number(),
+                            'currency' => $order->get_currency(),
+                            'value' => (float) $order->get_total(),
+                            'items' => $items,
+                        ], [
+                            'booking' => ['order_id' => (string) $order->get_order_number()],
+                            'user_data' => $order_user_data,
+                            'attribution' => $order_attribution,
+                        ], 'order:' . $order->get_id() . ':booking');
+                    }
+                }
+
+                if ($order->has_status('failed')) {
+                    $events[] = Kepixel_WC_Data::envelope('payment_failed', [
+                        'transaction_id' => (string) $order->get_order_number(),
+                        'currency' => $order->get_currency(),
+                        'value' => (float) $order->get_total(),
+                        'items' => $items,
+                    ], [
+                        'payment_type' => sanitize_text_field($order->get_payment_method()),
+                        'user_data' => $order_user_data,
+                        'attribution' => $order_attribution,
+                    ], 'order:' . $order->get_id() . ':failed');
+                }
+
+                $refunded = abs((float) $order->get_total_refunded());
+                if ($refunded > 0) {
+                    $events[] = Kepixel_WC_Data::envelope('refund', [
+                        'transaction_id' => (string) $order->get_order_number(),
+                        'currency' => $order->get_currency(),
+                        'value' => $refunded,
+                        'items' => $items,
+                    ], array_filter([
+                        'user_data' => $order_user_data,
+                        'attribution' => $order_attribution,
+                    ]), 'order:' . $order->get_id() . ':refund:' . $refunded);
+                }
+            }
+        }
+
+
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only display flag set by the booking provider's redirect; nothing is changed server-side.
+        if (Kepixel_WC_Settings::features()['business_events'] && isset($_GET['booking_confirmed'])) {
+            $booking_id = sanitize_text_field(wp_unslash((string) $_GET['booking_confirmed']));
+            if ($booking_id !== '') {
+                $events[] = Kepixel_WC_Data::envelope('booking_confirmed', [], [
+                    'booking' => ['booking_id' => $booking_id],
+                ], 'booking:' . $booking_id);
+            }
+        }
+        // phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+        $js = 'window.dataLayer=window.dataLayer||[];';
+        // Per-view event ids (Kepixel_WC_Data::PER_VIEW_ID_MARKER): regenerated
+        // in the browser on every page view, so a full-page cache serving the
+        // same HTML to many visitors cannot make them share one event_id.
+        // Events with a business key (purchase, refund, ...) keep their
+        // deterministic PHP id. Same 'evt_' + 32 hex shape as tracker.js uid().
+        $js .= 'window.KEPIXEL_WC_EVENT_ID=window.KEPIXEL_WC_EVENT_ID||function(){var c=window.crypto,h="";if(c&&typeof c.randomUUID==="function"){h=c.randomUUID().replace(/-/g,"");}else if(c&&typeof c.getRandomValues==="function"){var b=new Uint8Array(16);c.getRandomValues(b);for(var i=0;i<b.length;i++){h+=(b[i]<16?"0":"")+b[i].toString(16);}}else{h=Date.now().toString(16)+Math.random().toString(16).slice(2)+Math.random().toString(16).slice(2);}return "evt_"+(h+"00000000000000000000000000000000").slice(0,32);};';
+        foreach ($events as $event) {
+            $js .= 'window.dataLayer.push({ecommerce:null});';
+            // #394 (Kepixel-OS shared/GTM_ARCHITECTURE.md §16): server-rendered
+            // events (page_view, view_item, view_cart, begin_checkout, login,
+            // ...) built by Kepixel_WC_Data::envelope() in PHP never pass through
+            // tracker.js's own envelope() function, so they need the same
+            // window.KEPIXEL_WC_*.get() late-merge this wrapper already does
+            // for attribution/user_data/session_id -- this is exactly the bug
+            // class the 2026-09-30 session_id incident (see tracker.test.mjs)
+            // was caused by, now extended to window.KEPIXEL_WC_COOKIES so the
+            // same _ga capture also reaches GA4-eligible server-rendered
+            // events, not only the JS-dataLayer-driven ones.
+            $js .= '(function(e){if(e.' . Kepixel_WC_Data::PER_VIEW_ID_MARKER . '===true){var id=window.KEPIXEL_WC_EVENT_ID();e.event_id=id;if(e.kepixel&&typeof e.kepixel==="object"){e.kepixel.event_id=id;}}delete e.' . Kepixel_WC_Data::PER_VIEW_ID_MARKER . ';if(!e.attribution&&window.KEPIXEL_WC_ATTRIBUTION&&typeof window.KEPIXEL_WC_ATTRIBUTION.get==="function"){e.attribution=window.KEPIXEL_WC_ATTRIBUTION.get();}if(window.KEPIXEL_WC_USER_DATA&&typeof window.KEPIXEL_WC_USER_DATA.get==="function"){var u=window.KEPIXEL_WC_USER_DATA.get();if(u&&Object.keys(u).length){e.user_data=Object.assign({},e.user_data||{},u);}}if(!e.session_id&&window.KEPIXEL_WC_SESSION&&typeof window.KEPIXEL_WC_SESSION.get==="function"){var s=window.KEPIXEL_WC_SESSION.get();if(s&&s.session_id){e.session_id=s.session_id;}}if(window.KEPIXEL_WC_COOKIES&&typeof window.KEPIXEL_WC_COOKIES.get==="function"){var c=window.KEPIXEL_WC_COOKIES.get();if(c&&Object.keys(c).length){e.cookies=Object.assign({},e.cookies||{},c);}}window.dataLayer.push(e);})(' . wp_json_encode($event, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) . ');';
+        }
+        // JSON_HEX_TAG: a product/customer name containing "</script>" can
+        // never close the inline script (\u003C is decoded back by JS).
+        echo "\n<!-- KePixel page events v2.2.0 -->\n";
+        wp_print_inline_script_tag($js, ['data-kpx-events' => 'v2.2.0']);
+        echo "<!-- End KePixel page events v2.2.0 -->\n";
+    }
+
+    public function loop_button_data(array $args, $product): array {
+        if (!$product instanceof WC_Product) return $args;
+        $args['attributes'] = isset($args['attributes']) && is_array($args['attributes']) ? $args['attributes'] : [];
+        $args['attributes']['data-kpx-item'] = wp_json_encode(Kepixel_WC_Data::item($product));
+        $args['attributes']['data-kpx-list-name'] = is_product_category() ? single_term_title('', false) : 'Product list';
+        return $args;
+    }
+
+    public function single_product_data(): void {
+        global $product;
+        if (!$product instanceof WC_Product) return;
+        wp_print_inline_script_tag((string) wp_json_encode(Kepixel_WC_Data::item($product), JSON_HEX_TAG | JSON_HEX_AMP), ['type' => 'application/json', 'class' => 'kpx-product-data']);
+    }
+
+    public function remove_link_data(string $link, string $cart_item_key): string {
+        if (!function_exists('WC') || !WC()->cart) return $link;
+        $row = WC()->cart->get_cart_item($cart_item_key);
+        $product = $row['data'] ?? null;
+        if (!$product instanceof WC_Product) return $link;
+        $json = esc_attr(wp_json_encode(Kepixel_WC_Data::item($product, (int) ($row['quantity'] ?? 1))));
+        return preg_replace('/<a\s/', '<a data-kpx-item="' . $json . '" ', $link, 1) ?: $link;
+    }
+
+    private function can_expose_order(WC_Order $order): bool {
+        if (current_user_can('manage_woocommerce')) return true;
+        $customer_id = (int) $order->get_customer_id();
+        if ($customer_id > 0 && is_user_logged_in() && $customer_id === get_current_user_id()) return true;
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- WooCommerce's own order-key URL parameter (same check WooCommerce does on the thank-you page), sanitized by wc_clean() and only compared with hash_equals().
+        $provided_key = isset($_GET['key']) ? wc_clean(wp_unslash((string) $_GET['key'])) : '';
+        return $provided_key !== '' && hash_equals((string) $order->get_order_key(), $provided_key);
+    }
+
+    private function order_has_booking(WC_Order $order): bool {
+        foreach ($order->get_items('line_item') as $line) {
+            $product = $line->get_product();
+            if ($product instanceof WC_Product && $product->is_type('booking')) return true;
+            foreach ($line->get_meta_data() as $meta) {
+                $key = strtolower((string) $meta->key);
+                if (str_contains($key, 'booking') || str_contains($key, 'appointment')) return true;
+            }
+        }
+        return false;
+    }
+
+    public function mark_login(string $user_login, WP_User $user): void {
+        update_user_meta($user->ID, '_kepixel_emit_login_v21', bin2hex(random_bytes(8)));
+    }
+
+    public function mark_signup(int $user_id): void {
+        update_user_meta($user_id, '_kepixel_emit_signup_v21', '1');
+    }
+}
