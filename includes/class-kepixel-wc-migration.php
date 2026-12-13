@@ -78,7 +78,12 @@ final class Kepixel_WC_Migration {
         if (get_option(Kepixel_WC_Settings::OPTION, null) !== null) return;
         $legacy = get_option(self::LEGACY_SETTINGS_OPTION, null);
         if (!is_array($legacy)) return;
-        add_option(Kepixel_WC_Settings::OPTION, Kepixel_WC_Settings::sanitize($legacy));
+        // Before 2.3.3 a key missing from the stored option meant its default
+        // (all() merged the defaults in), and the feature switches default
+        // to on. sanitize() reads a missing checkbox as off, so the defaults
+        // are merged first: an option saved without the track_* keys (one-click
+        // connect, older versions) keeps forms/WhatsApp/download tracking on.
+        add_option(Kepixel_WC_Settings::OPTION, Kepixel_WC_Settings::sanitize(wp_parse_args($legacy, Kepixel_WC_Settings::defaults())));
     }
 
     public static function schedule_order_migration(): void {

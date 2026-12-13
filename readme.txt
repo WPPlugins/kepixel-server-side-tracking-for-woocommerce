@@ -4,7 +4,7 @@ Tags: server-side tracking, conversion api, woocommerce, google tag manager, met
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 2.3.4
+Stable tag: 2.3.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,8 +81,15 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 
 == Changelog ==
 
+= 2.3.6 =
+* WooCommerce is optional (as in the wordpress.org 2.3.4 release): the plugin activates and tracks leads, forms, contact clicks and page views on any WordPress site, and adds ecommerce events when WooCommerce is active. The `Requires Plugins: woocommerce` header stays removed.
+* Update fix: when upgrading from a version before 2.3.3, lead tracking switches (forms, WhatsApp/phone/email clicks, downloads, wishlist, promotions, business events) that were never saved on the site now stay on, as they were before the upgrade.
+
+= 2.3.5 =
+* Attribution: a shopper coming back from a payment page (Tap, Tabby, PayPal, Paymob and others), a sign-in page or another subdomain of the store no longer replaces the campaign that brought them, so the purchase keeps its real source.
+
 = 2.3.4 =
-* WooCommerce is now optional. The plugin activates and tracks leads, forms, contact clicks and page views on any WordPress site. WooCommerce ecommerce events (product views, cart, checkout, purchase, refund) are added automatically when WooCommerce is active. Removed the `Requires Plugins: woocommerce` header, which stopped the plugin from activating on lead-generation sites.
+* Attribution: optional support for the Microsoft (msclkid), X (twclid), Pinterest (epik) and Reddit (rdt_cid) click ids and the Snapchat (_scid), Reddit (_rdt_uuid), Pinterest (_epik) and Microsoft (_uetmsclkid) cookies. It is off by default; while it is off, nothing the plugin stores or sends changes. KePixel turns it on per site.
 
 = 2.3.3 =
 * WordPress.org review: the plugin now declares that it requires WooCommerce (Requires Plugins header).
@@ -104,6 +111,15 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 * Includes every 2.2.0 fix: checkout email/phone capture for abandoned-cart emails, cash-on-delivery and bank-transfer purchases always tracked, unique event ids per visit with page caching, and GA4 client id capture.
 
 == Upgrade Notice ==
+
+= 2.3.6 =
+Keeps lead tracking on for sites upgrading from a version before 2.3.3. No settings change.
+
+= 2.3.5 =
+Purchases keep their real campaign when the shopper returns from a payment page. No settings change.
+
+= 2.3.4 =
+Adds optional support for more ad click ids (Microsoft, X, Pinterest, Reddit, Snapchat), off by default. No settings change.
 
 = 2.3.3 =
 WordPress.org review update. Settings and order data move to the new kepixel names automatically. If your cache plugin excludes KPX_WC_V2 from JavaScript delay/combine, also exclude KEPIXEL_WC.

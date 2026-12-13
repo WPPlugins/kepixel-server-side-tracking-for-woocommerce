@@ -29,6 +29,16 @@
     'utm_content',
     'utm_term'
   ];
+  // Extended click ids (Microsoft, X, Pinterest, Reddit, Snapchat cookie),
+  // ONLY when features.extended_click_ids is on. Off = the stored touches and
+  // every payload are exactly as before. On: they join the stored touches
+  // and are sent as a separate top-level `click_ids` object, never in
+  // `attribution` (the KePixel Data Client rejects the whole event for an
+  // unknown key, so the site's Data Client must accept click_ids first).
+  var EXTENDED = features.extended_click_ids === true;
+  var EXTENDED_URL_FIELDS = ['msclkid', 'twclid', 'epik', 'rdt_cid'];
+  var EXTENDED_CLICK_IDS = EXTENDED_URL_FIELDS.concat(['scid', 'rdt_uuid']);
+  var TOUCH_FIELDS = EXTENDED ? ATTR_FIELDS.concat(EXTENDED_URL_FIELDS) : ATTR_FIELDS;
 
   function clean(value, max) {
     if (value === undefined || value === null) return '';
@@ -115,6 +125,12 @@
         ttp: 255,
         sc_click_id: 512,
         li_fat_id: 512,
+        msclkid: 512,
+        twclid: 512,
+        epik: 512,
+        rdt_cid: 512,
+        scid: 255,
+        rdt_uuid: 255,
         utm_source: 120,
         utm_medium: 120,
         utm_campaign: 300,
@@ -159,7 +175,23 @@
       });
     }
     if (encodedJsonLength(snapshot) > 3500) {
-      ['fbp', 'fbc', 'ttp', 'gclid', 'gbraid', 'wbraid', 'ttclid', 'sc_click_id', 'li_fat_id'].forEach(
+      [
+        'fbp',
+        'fbc',
+        'ttp',
+        'gclid',
+        'gbraid',
+        'wbraid',
+        'ttclid',
+        'sc_click_id',
+        'li_fat_id',
+        'msclkid',
+        'twclid',
+        'epik',
+        'rdt_cid',
+        'scid',
+        'rdt_uuid'
+      ].forEach(
         function (key) {
           if (snapshot.first_touch[key] && snapshot.first_touch[key] === snapshot.last_touch[key])
             delete snapshot.first_touch[key];
@@ -173,7 +205,20 @@
       });
     }
     if (encodedJsonLength(snapshot) > 3500) {
-      ['ttp', 'li_fat_id', 'sc_click_id', 'ttclid', 'wbraid', 'gbraid'].forEach(function (key) {
+      [
+        'scid',
+        'rdt_uuid',
+        'epik',
+        'rdt_cid',
+        'twclid',
+        'msclkid',
+        'ttp',
+        'li_fat_id',
+        'sc_click_id',
+        'ttclid',
+        'wbraid',
+        'gbraid'
+      ].forEach(function (key) {
         delete snapshot.first_touch[key];
         delete snapshot.last_touch[key];
       });
@@ -230,7 +275,7 @@
     };
     try {
       var url = new URL(w.location.href);
-      ATTR_FIELDS.forEach(function (name) {
+      TOUCH_FIELDS.forEach(function (name) {
         var value = cleanAttrValue(url.searchParams.get(name));
         if (value) touch[name] = value;
       });
@@ -248,15 +293,68 @@
     if (fbp) touch.fbp = fbp;
     if (fbc) touch.fbc = fbc;
     if (ttp) touch.ttp = ttp;
+    if (EXTENDED) {
+      var scid = clean(readCookie('_scid'), 255);
+      var rdtUuid = clean(readCookie('_rdt_uuid'), 255);
+      if (scid) touch.scid = scid;
+      if (rdtUuid) touch.rdt_uuid = rdtUuid;
+    }
     if (!touch.li_fat_id && liCookie) touch.li_fat_id = liCookie;
     return touch;
   }
+  // Platform cookies that only fill a missing id; never a new campaign touch.
+  function cookieOnlyIds() {
+    if (!EXTENDED) return {};
+    var out = {},
+      epik = cleanAttrValue(readCookie('_epik')),
+      uet = cleanAttrValue(readCookie('_uetmsclkid'));
+    if (epik) out.epik = epik;
+    if (uet) out.msclkid = uet.indexOf('_uet') === 0 ? uet.slice(4) : uet;
+    return out;
+  }
+  // Sites that are never where a visit came from: payment pages (a shopper
+  // coming back from paying) and sign-in pages. Same list as IGNORE in
+  // packages/domain/src/traffic-source.js; a test keeps the copies equal.
+  var NOT_A_SOURCE = [
+    'tap.company', 'checkout.com', 'paymob.com', 'hyperpay.com', 'oppwa.com', 'tabby.ai', 'tamara.co',
+    'stripe.com', 'paypal.com', 'moyasar.com', 'myfatoorah.com', 'payfort.com', 'paytabs.com', 'telr.com',
+    'urway', 'geidea.net', 'kashier.io', 'fawry', 'noonpayments.com', 'stcpay.com.sa', 'sadad', 'mada.com.sa',
+    'amazonpay', 'payments.amazon', 'apple.com', 'applepay', 'klarna.com', 'afterpay.com', 'postpay.io',
+    'valu.com.eg', 'paysky.io', 'checkout.shopify.com', 'shop.app', 'shopify.com', 'salla.sa', 'salla.network',
+    'zid.sa', 'zid.store', 'mastercard', 'visa.com', 'cardinalcommerce.com', '3dsecure', 'arcot.com',
+    'accounts.google.com', 'appleid.apple.com', 'nafath'
+  ];
+  function siteRoot(host) {
+    var parts = host.split('.');
+    if (parts.length <= 2) return host;
+    var tail = parts.slice(-2).join('.');
+    return /^(com|co|net|org|gov|edu|ac)\.[a-z]{2}$/.test(tail) ? parts.slice(-3).join('.') : tail;
+  }
+  // True when the referrer is another site that can have sent this visit:
+  // not this site (or a subdomain of it), not a payment or sign-in page.
+  function isSourceReferrer(referrer) {
+    var host, own;
+    try {
+      host = new URL(referrer).hostname.toLowerCase().replace(/^www\./, '');
+      own = new URL(w.location.href).hostname.toLowerCase().replace(/^www\./, '');
+    } catch (e) {
+      return false;
+    }
+    if (!host || host === own || siteRoot(host) === siteRoot(own)) return false;
+    for (var i = 0; i < NOT_A_SOURCE.length; i++) {
+      var name = NOT_A_SOURCE[i];
+      if (name.indexOf('.') < 0) {
+        if (host.indexOf(name) >= 0) return false;
+      } else if (host === name || host.slice(-(name.length + 1)) === '.' + name) return false;
+    }
+    return true;
+  }
   function hasCampaignSignal(touch) {
     if (!touch || typeof touch !== 'object') return false;
-    for (var i = 0; i < ATTR_FIELDS.length; i++) {
-      if (touch[ATTR_FIELDS[i]]) return true;
+    for (var i = 0; i < TOUCH_FIELDS.length; i++) {
+      if (touch[TOUCH_FIELDS[i]]) return true;
     }
-    return !!touch.referrer;
+    return isSourceReferrer(touch.referrer);
   }
   function captureAttribution() {
     var stored = safeStorageGet() || cookieFallback() || {},
@@ -266,10 +364,16 @@
     if (hasCampaignSignal(touch) || !stored.last_touch) stored.last_touch = touch;
     else {
       stored.last_touch = stored.last_touch || touch;
-      ['fbp', 'fbc', 'ttp', 'li_fat_id'].forEach(function (key) {
+      var refresh = ['fbp', 'fbc', 'ttp', 'li_fat_id'];
+      if (EXTENDED) refresh = refresh.concat(['scid', 'rdt_uuid']);
+      refresh.forEach(function (key) {
         if (touch[key]) stored.last_touch[key] = touch[key];
       });
     }
+    var fill = cookieOnlyIds();
+    Object.keys(fill).forEach(function (key) {
+      if (fill[key] && !stored.last_touch[key]) stored.last_touch[key] = fill[key];
+    });
     stored.updated_at = now;
     safeStorageSet(stored);
     return stored;
@@ -303,9 +407,21 @@
     });
     return payload;
   }
+  // EXTENDED_CLICK_IDS of the current last touch, canonical names (or null).
+  function extendedClickIds() {
+    var stored = safeStorageGet() || cookieFallback() || {},
+      last = stored.last_touch || {},
+      out = {};
+    EXTENDED_CLICK_IDS.forEach(function (key) {
+      var value = clean(last[key], 500);
+      if (value) out[key] = value;
+    });
+    return Object.keys(out).length ? out : null;
+  }
   w.KEPIXEL_WC_ATTRIBUTION = {
     capture: captureAttribution,
     get: attributionPayload,
+    clickIds: extendedClickIds,
     storage_key: ATTR_STORAGE_KEY,
     version: '1.2'
   };
@@ -575,6 +691,12 @@
     }
     if (w.KEPIXEL_WC_ATTRIBUTION && typeof w.KEPIXEL_WC_ATTRIBUTION.get === 'function')
       payload.attribution = w.KEPIXEL_WC_ATTRIBUTION.get();
+    var canSendClickIds =
+      w.KEPIXEL_WC_ATTRIBUTION && typeof w.KEPIXEL_WC_ATTRIBUTION.clickIds === 'function';
+    if (EXTENDED && canSendClickIds) {
+      var clickIds = w.KEPIXEL_WC_ATTRIBUTION.clickIds();
+      if (clickIds) payload.click_ids = clickIds;
+    }
     if (w.KEPIXEL_WC_COOKIES && typeof w.KEPIXEL_WC_COOKIES.get === 'function') {
       var cookiesData = w.KEPIXEL_WC_COOKIES.get();
       if (cookiesData && Object.keys(cookiesData).length) payload.cookies = cookiesData;

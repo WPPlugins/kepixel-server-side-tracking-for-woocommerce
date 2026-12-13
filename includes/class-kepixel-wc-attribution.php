@@ -105,6 +105,8 @@ final class Kepixel_WC_Attribution {
             'last_touch' => $last,
             'updated_at' => $updated_at,
         ];
+        // Flat keys = what the KePixel Data Client accepts in `attribution`.
+        // msclkid / twclid / epik / rdt_cid / scid / rdt_uuid stay in the touches only.
         foreach (['gclid','gbraid','wbraid','fbclid','fbc','fbp','ttclid','ttp','sc_click_id','li_fat_id','utm_source','utm_medium','utm_campaign','utm_adset','utm_content','utm_term','landing_page','referrer'] as $key) {
             if (isset($last[$key]) && $last[$key] !== '') $payload[$key] = $last[$key];
         }
@@ -126,6 +128,12 @@ final class Kepixel_WC_Attribution {
             'ttp' => 255,
             'sc_click_id' => 512,
             'li_fat_id' => 512,
+            'msclkid' => 512,
+            'twclid' => 512,
+            'epik' => 512,
+            'rdt_cid' => 512,
+            'scid' => 255,
+            'rdt_uuid' => 255,
             'utm_source' => 120,
             'utm_medium' => 120,
             'utm_campaign' => 300,
