@@ -908,6 +908,10 @@
     return out;
   }
   w.KEPIXEL_WC_USER_DATA = { capture: captureCheckoutUserData, get: scopedUserData, version: '1.0' };
+  // Server-rendered page events that ran before this file (a JS optimizer
+  // moved it later) wait in KEPIXEL_WC_PENDING; send them now that the
+  // session/attribution/user_data/cookie helpers above exist.
+  if (typeof w.KEPIXEL_WC_FLUSH === 'function') w.KEPIXEL_WC_FLUSH();
   function formProvider(form) {
     var marker =
       ((form && form.id) || '') +

@@ -456,20 +456,22 @@ final class Kepixel_WC_Plugin {
         // Events with a business key (purchase, refund, ...) keep their
         // deterministic PHP id. Same 'evt_' + 32 hex shape as tracker.js uid().
         $js .= 'window.KEPIXEL_WC_EVENT_ID=window.KEPIXEL_WC_EVENT_ID||function(){var c=window.crypto,h="";if(c&&typeof c.randomUUID==="function"){h=c.randomUUID().replace(/-/g,"");}else if(c&&typeof c.getRandomValues==="function"){var b=new Uint8Array(16);c.getRandomValues(b);for(var i=0;i<b.length;i++){h+=(b[i]<16?"0":"")+b[i].toString(16);}}else{h=Date.now().toString(16)+Math.random().toString(16).slice(2)+Math.random().toString(16).slice(2);}return "evt_"+(h+"00000000000000000000000000000000").slice(0,32);};';
+        // Late merge of attribution/user_data/session_id/cookies happens in
+        // KEPIXEL_WC_EMIT. Those come from tracker.js, which a cache/optimizer
+        // (LiteSpeed "JS combine", seen on enayacare.com 14/12) can move into
+        // a bundle that runs AFTER this inline script: every page_view then
+        // left without session_id (Visits 0) or attribution. So when
+        // tracker.js is not loaded yet, events wait in KEPIXEL_WC_PENDING;
+        // tracker.js flushes them as soon as its helpers exist, and a 3 s
+        // fallback flushes them anyway if it never loads. The per-view
+        // event_id is still minted here, once per view.
+        $js .= 'window.KEPIXEL_WC_EMIT=window.KEPIXEL_WC_EMIT||function(e){if(!e.attribution&&window.KEPIXEL_WC_ATTRIBUTION&&typeof window.KEPIXEL_WC_ATTRIBUTION.get==="function"){e.attribution=window.KEPIXEL_WC_ATTRIBUTION.get();}if(window.KEPIXEL_WC_USER_DATA&&typeof window.KEPIXEL_WC_USER_DATA.get==="function"){var u=window.KEPIXEL_WC_USER_DATA.get();if(u&&Object.keys(u).length){e.user_data=Object.assign({},e.user_data||{},u);}}if(!e.session_id&&window.KEPIXEL_WC_SESSION&&typeof window.KEPIXEL_WC_SESSION.get==="function"){var s=window.KEPIXEL_WC_SESSION.get();if(s&&s.session_id){e.session_id=s.session_id;}}if(window.KEPIXEL_WC_COOKIES&&typeof window.KEPIXEL_WC_COOKIES.get==="function"){var c=window.KEPIXEL_WC_COOKIES.get();if(c&&Object.keys(c).length){e.cookies=Object.assign({},e.cookies||{},c);}}window.dataLayer.push({ecommerce:null});window.dataLayer.push(e);};';
+        $js .= 'window.KEPIXEL_WC_PENDING=window.KEPIXEL_WC_PENDING||[];';
+        $js .= 'window.KEPIXEL_WC_FLUSH=window.KEPIXEL_WC_FLUSH||function(){var q=window.KEPIXEL_WC_PENDING||[];window.KEPIXEL_WC_PENDING=[];for(var i=0;i<q.length;i++){window.KEPIXEL_WC_EMIT(q[i]);}};';
         foreach ($events as $event) {
-            $js .= 'window.dataLayer.push({ecommerce:null});';
-            // #394 (Kepixel-OS shared/GTM_ARCHITECTURE.md §16): server-rendered
-            // events (page_view, view_item, view_cart, begin_checkout, login,
-            // ...) built by Kepixel_WC_Data::envelope() in PHP never pass through
-            // tracker.js's own envelope() function, so they need the same
-            // window.KEPIXEL_WC_*.get() late-merge this wrapper already does
-            // for attribution/user_data/session_id -- this is exactly the bug
-            // class the 2026-09-30 session_id incident (see tracker.test.mjs)
-            // was caused by, now extended to window.KEPIXEL_WC_COOKIES so the
-            // same _ga capture also reaches GA4-eligible server-rendered
-            // events, not only the JS-dataLayer-driven ones.
-            $js .= '(function(e){if(e.' . Kepixel_WC_Data::PER_VIEW_ID_MARKER . '===true){var id=window.KEPIXEL_WC_EVENT_ID();e.event_id=id;if(e.kepixel&&typeof e.kepixel==="object"){e.kepixel.event_id=id;}}delete e.' . Kepixel_WC_Data::PER_VIEW_ID_MARKER . ';if(!e.attribution&&window.KEPIXEL_WC_ATTRIBUTION&&typeof window.KEPIXEL_WC_ATTRIBUTION.get==="function"){e.attribution=window.KEPIXEL_WC_ATTRIBUTION.get();}if(window.KEPIXEL_WC_USER_DATA&&typeof window.KEPIXEL_WC_USER_DATA.get==="function"){var u=window.KEPIXEL_WC_USER_DATA.get();if(u&&Object.keys(u).length){e.user_data=Object.assign({},e.user_data||{},u);}}if(!e.session_id&&window.KEPIXEL_WC_SESSION&&typeof window.KEPIXEL_WC_SESSION.get==="function"){var s=window.KEPIXEL_WC_SESSION.get();if(s&&s.session_id){e.session_id=s.session_id;}}if(window.KEPIXEL_WC_COOKIES&&typeof window.KEPIXEL_WC_COOKIES.get==="function"){var c=window.KEPIXEL_WC_COOKIES.get();if(c&&Object.keys(c).length){e.cookies=Object.assign({},e.cookies||{},c);}}window.dataLayer.push(e);})(' . wp_json_encode($event, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) . ');';
+            $js .= '(function(e){if(e.' . Kepixel_WC_Data::PER_VIEW_ID_MARKER . '===true){var id=window.KEPIXEL_WC_EVENT_ID();e.event_id=id;if(e.kepixel&&typeof e.kepixel==="object"){e.kepixel.event_id=id;}}delete e.' . Kepixel_WC_Data::PER_VIEW_ID_MARKER . ';if(window.KEPIXEL_WC_SESSION){window.KEPIXEL_WC_EMIT(e);}else{window.KEPIXEL_WC_PENDING.push(e);}})(' . wp_json_encode($event, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) . ');';
         }
+        $js .= 'if(window.KEPIXEL_WC_PENDING.length){setTimeout(window.KEPIXEL_WC_FLUSH,3000);}';
         // JSON_HEX_TAG: a product/customer name containing "</script>" can
         // never close the inline script (\u003C is decoded back by JS).
         echo "\n<!-- KePixel page events v2.2.0 -->\n";

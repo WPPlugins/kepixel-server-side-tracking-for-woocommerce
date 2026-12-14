@@ -4,7 +4,7 @@ Tags: server-side tracking, conversion api, woocommerce, google tag manager, met
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 2.3.6
+Stable tag: 2.3.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,9 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 
 == Changelog ==
 
+= 2.3.7 =
+* Visits and sources: on sites where a speed plugin (for example LiteSpeed Cache "JS combine") moves the tracker script after the page's own events, page views now still carry the visit (session) and the campaign source. Before, those page views had no session, so Visits showed 0.
+
 = 2.3.6 =
 * WooCommerce is optional (as in the wordpress.org 2.3.4 release): the plugin activates and tracks leads, forms, contact clicks and page views on any WordPress site, and adds ecommerce events when WooCommerce is active. The `Requires Plugins: woocommerce` header stays removed.
 * Update fix: when upgrading from a version before 2.3.3, lead tracking switches (forms, WhatsApp/phone/email clicks, downloads, wishlist, promotions, business events) that were never saved on the site now stay on, as they were before the upgrade.
@@ -111,6 +114,9 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 * Includes every 2.2.0 fix: checkout email/phone capture for abandoned-cart emails, cash-on-delivery and bank-transfer purchases always tracked, unique event ids per visit with page caching, and GA4 client id capture.
 
 == Upgrade Notice ==
+
+= 2.3.7 =
+Page views keep their visit and campaign source on sites that combine or delay JavaScript. No settings change.
 
 = 2.3.6 =
 Keeps lead tracking on for sites upgrading from a version before 2.3.3. No settings change.
