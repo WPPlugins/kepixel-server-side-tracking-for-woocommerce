@@ -852,18 +852,35 @@
   // instead of losing the cart entirely. See
   // services/customer-intelligence-collector/src/collector.js's
   // IDENTIFY_ONLY_EVENT_NAME for the server-side half of this fix.
-  var identifyPingSent = false;
-  function maybeSendIdentifyPing() {
-    if (identifyPingSent) return;
-    var user = currentUserData();
-    if (!user.email && !user.phone) return;
-    identifyPingSent = true;
-    push('customer_identified', {}, {});
+  //
+  // 2.3.8: the ping waits until a field is finished. It used to fire on the
+  // first keystroke ('input') that made the value look valid, so it often
+  // carried a half-typed address ("name@gmail.c") or the first 7 digits of
+  // a phone number -- downstream that became a wrong identity. Now only a
+  // committed value counts: page load (pre-filled checkout), 'change' (the
+  // shopper left the field) and explicit capture() calls. A phone counts
+  // only with 10+ digits. A corrected value may fire once more (one ping
+  // per final value, at most IDENTIFY_PING_LIMIT per page).
+  var IDENTIFY_PING_LIMIT = 3;
+  var identifyPingsSent = {},
+    identifyPingCount = 0;
+  function completeIdentity(user) {
+    var phone = user.phone && user.phone.replace(/\D/g, '').length >= 10 ? user.phone : '';
+    return { email: user.email || '', phone: phone };
   }
-  function captureCheckoutUserData(root) {
+  function maybeSendIdentifyPing() {
+    var id = completeIdentity(currentUserData());
+    if (!id.email && !id.phone) return;
+    var key = id.email + '|' + id.phone;
+    if (identifyPingsSent[key] || identifyPingCount >= IDENTIFY_PING_LIMIT) return;
+    identifyPingsSent[key] = true;
+    identifyPingCount += 1;
+    push('customer_identified', {}, {}, 'customer_identified:' + identifyPingCount);
+  }
+  function captureCheckoutUserData(root, typing) {
     root = root || checkoutRoot();
     if (root) rememberUserData(formUserData(root));
-    maybeSendIdentifyPing();
+    if (!typing) maybeSendIdentifyPing();
     return currentUserData();
   }
   function checkoutExtra() {
@@ -876,7 +893,8 @@
         target &&
         target.closest &&
         target.closest('form.checkout,.wc-block-checkout,[data-block-name="woocommerce/checkout"]');
-    if (root) captureCheckoutUserData(root);
+    // 'input' = still typing: remember the value, never ping on it.
+    if (root) captureCheckoutUserData(root, event.type === 'input');
   }
   if (cfg.is_checkout) {
     captureCheckoutUserData();

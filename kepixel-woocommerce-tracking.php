@@ -2,7 +2,7 @@
 /**
  * Plugin Name: KePixel Server-Side Tracking for WooCommerce
  * Description: Server-side tracking for WordPress and WooCommerce: loads your KePixel Google Tag Manager container and sends clean lead, ecommerce and attribution events to Meta, Google, TikTok, Snapchat and more through KePixel.
- * Version: 2.3.7
+ * Version: 2.3.8
  * Requires at least: 6.2
  * Requires PHP: 8.0
  * WC requires at least: 8.0
@@ -67,7 +67,7 @@ if (
 }
 unset($kepixel_wc_self, $kepixel_wc_other, $kepixel_wc_is_canonical);
 
-define('KEPIXEL_WC_VERSION', '2.3.7');
+define('KEPIXEL_WC_VERSION', '2.3.8');
 define('KEPIXEL_WC_FILE', __FILE__);
 define('KEPIXEL_WC_DIR', plugin_dir_path(__FILE__));
 define('KEPIXEL_WC_URL', plugin_dir_url(__FILE__));

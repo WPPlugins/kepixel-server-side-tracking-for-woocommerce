@@ -4,7 +4,7 @@ Tags: server-side tracking, conversion api, woocommerce, google tag manager, met
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 2.3.7
+Stable tag: 2.3.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,9 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 
 == Changelog ==
 
+= 2.3.8 =
+* Checkout: the identity ping (customer_identified) now waits until the shopper has finished the email or phone field, and a phone counts only with 10 or more digits. Before, it could be sent with a half-typed email or the first digits of a phone number.
+
 = 2.3.7 =
 * Visits and sources: on sites where a speed plugin (for example LiteSpeed Cache "JS combine") moves the tracker script after the page's own events, page views now still carry the visit (session) and the campaign source. Before, those page views had no session, so Visits showed 0.
 
@@ -114,6 +117,9 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 * Includes every 2.2.0 fix: checkout email/phone capture for abandoned-cart emails, cash-on-delivery and bank-transfer purchases always tracked, unique event ids per visit with page caching, and GA4 client id capture.
 
 == Upgrade Notice ==
+
+= 2.3.8 =
+Checkout email and phone are sent only once the field is complete. No settings change.
 
 = 2.3.7 =
 Page views keep their visit and campaign source on sites that combine or delay JavaScript. No settings change.
