@@ -862,14 +862,21 @@
   // carried a half-typed address ("name@gmail.c") or the first 7 digits of
   // a phone number -- downstream that became a wrong identity. Now only a
   // committed value counts: page load (pre-filled checkout), 'change' (the
-  // shopper left the field) and explicit capture() calls. A phone counts
-  // only with 10+ digits. A corrected value may fire once more (one ping
-  // per final value, at most IDENTIFY_PING_LIMIT per page).
+  // shopper left the field) and explicit capture() calls. A corrected value
+  // may fire once more (one ping per final value, at most
+  // IDENTIFY_PING_LIMIT per page).
+  //
+  // 2.3.10: a phone counts from 9 digits (2.3.8 asked for 10). A Jordanian
+  // or Saudi mobile typed without the leading 0 is 9 digits (7XXXXXXXX,
+  // 5XXXXXXXX), and a shopper who gave only that number never got a ping.
+  // The completed-field timing above still keeps half-typed numbers out.
   var IDENTIFY_PING_LIMIT = 3;
+  var IDENTIFY_MIN_PHONE_DIGITS = 9;
   var identifyPingsSent = {},
     identifyPingCount = 0;
   function completeIdentity(user) {
-    var phone = user.phone && user.phone.replace(/\D/g, '').length >= 10 ? user.phone : '';
+    var phone =
+      user.phone && user.phone.replace(/\D/g, '').length >= IDENTIFY_MIN_PHONE_DIGITS ? user.phone : '';
     return { email: user.email || '', phone: phone };
   }
   function maybeSendIdentifyPing() {

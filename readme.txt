@@ -4,7 +4,7 @@ Tags: server-side tracking, conversion api, woocommerce, google tag manager, met
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 2.3.9
+Stable tag: 2.3.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,9 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 
 == Changelog ==
 
+= 2.3.10 =
+* Checkout: a shopper who gives only a mobile number typed without the leading 0 (9 digits, such as 7XXXXXXXX in Jordan) is now recognised as soon as they leave the field. 2.3.8 waited for 10 digits.
+
 = 2.3.9 =
 * Forms: a WPForms form sent with AJAX (the WPForms default) now records the lead. Before, the lead was missed because WPForms reports success on the form itself.
 * Forms: email and phone fields are recognised by their field type (email / tel), so builders whose field names don't say "email" or "phone" (such as WPForms) still pass them on.
@@ -121,6 +124,9 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 * Includes every 2.2.0 fix: checkout email/phone capture for abandoned-cart emails, cash-on-delivery and bank-transfer purchases always tracked, unique event ids per visit with page caching, and GA4 client id capture.
 
 == Upgrade Notice ==
+
+= 2.3.10 =
+Checkout recognises 9-digit mobile numbers. No settings change.
 
 = 2.3.9 =
 WPForms AJAX forms now record leads. No settings change.
