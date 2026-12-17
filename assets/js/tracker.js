@@ -800,7 +800,11 @@
         type === 'radio'
       )
         continue;
+      // The input type counts too: builders such as WPForms name fields
+      // wpforms[fields][2] with id wpforms-18-field_2, so type="email" /
+      // type="tel" is the only hint that the field is the email or phone.
       var key = [
+        type === 'email' || type === 'tel' ? type : '',
         el.name,
         el.id,
         el.getAttribute('autocomplete'),
@@ -1427,9 +1431,14 @@
   $(d).on('submit_success', '.elementor-form', function () {
     if (features.forms) emitFormSuccess(this);
   });
-  $(d).on('wpformsAjaxSubmitSuccess wpformsAjaxSubmitCompleted', function (e, form) {
+  // WPForms fires these with $form.trigger(name, json): the form is the
+  // event target and the second argument is the AJAX response, not the form
+  // (before 2.3.9 every WPForms AJAX lead was silently missed). Completed
+  // also fires for failed submissions, so only a successful response counts.
+  $(d).on('wpformsAjaxSubmitSuccess wpformsAjaxSubmitCompleted', function (e, data) {
     if (!features.forms) return;
-    var node = form && form.jquery ? form[0] : form;
+    if (e.type === 'wpformsAjaxSubmitCompleted' && !(data && data.success)) return;
+    var node = e.target && e.target.tagName === 'FORM' ? e.target : data && data.jquery ? data[0] : data;
     if (node && node.tagName === 'FORM') emitFormSuccess(node);
   });
   $(d).on('gform_confirmation_loaded', function (e, formId) {

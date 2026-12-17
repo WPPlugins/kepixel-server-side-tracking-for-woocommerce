@@ -4,7 +4,7 @@ Tags: server-side tracking, conversion api, woocommerce, google tag manager, met
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 2.3.8
+Stable tag: 2.3.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,10 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 
 == Changelog ==
 
+= 2.3.9 =
+* Forms: a WPForms form sent with AJAX (the WPForms default) now records the lead. Before, the lead was missed because WPForms reports success on the form itself.
+* Forms: email and phone fields are recognised by their field type (email / tel), so builders whose field names don't say "email" or "phone" (such as WPForms) still pass them on.
+
 = 2.3.8 =
 * Checkout: the identity ping (customer_identified) now waits until the shopper has finished the email or phone field, and a phone counts only with 10 or more digits. Before, it could be sent with a half-typed email or the first digits of a phone number.
 
@@ -117,6 +121,9 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 * Includes every 2.2.0 fix: checkout email/phone capture for abandoned-cart emails, cash-on-delivery and bank-transfer purchases always tracked, unique event ids per visit with page caching, and GA4 client id capture.
 
 == Upgrade Notice ==
+
+= 2.3.9 =
+WPForms AJAX forms now record leads. No settings change.
 
 = 2.3.8 =
 Checkout email and phone are sent only once the field is complete. No settings change.
