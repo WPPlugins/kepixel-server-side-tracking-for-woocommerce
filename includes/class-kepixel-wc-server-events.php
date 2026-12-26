@@ -116,6 +116,10 @@ final class Kepixel_WC_Server_Events {
         $order = wc_get_order($order_id);
         if (!$order instanceof WC_Order) return;
         if (Kepixel_WC_Migration::order_meta($order, self::PURCHASE_META)) return;
+        // 2.3.11: the browser already sent this order's purchase (same
+        // event_id). Meta does not dedupe two server copies, so send none.
+        $browser = $order->get_meta(Kepixel_WC_Plugin::BROWSER_PURCHASE_META, true);
+        if ($browser !== '' && $browser !== null && $browser !== false) return;
         // The confirmed-order gate itself: a status hook can still observe
         // a status other than processing/completed by the time this runs
         // (e.g. a fast-follow cancellation), so this is checked directly
@@ -130,6 +134,12 @@ final class Kepixel_WC_Server_Events {
             $order->update_meta_data(self::PURCHASE_META, $event['event_id']);
             $order->save_meta_data();
         }
+    }
+
+    /** True once the server channel delivered this order's purchase. */
+    public static function purchase_delivered(WC_Order $order): bool {
+        $value = Kepixel_WC_Migration::order_meta($order, self::PURCHASE_META);
+        return $value !== '' && $value !== null && $value !== false;
     }
 
     private static function consent_state(): array {

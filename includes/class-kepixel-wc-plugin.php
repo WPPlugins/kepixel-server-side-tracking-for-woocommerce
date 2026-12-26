@@ -5,6 +5,20 @@ defined('ABSPATH') || exit;
 final class Kepixel_WC_Plugin {
     private static ?self $instance = null;
 
+    /**
+     * 2.3.11 (2026-12-25): once per order. Set on the order when the browser
+     * reports that the KePixel relay transport really took the purchase
+     * (delivery callback accepted, then a beacon to the REST route below),
+     * never when the page merely rendered. A reopened thank-you page
+     * (seen on DawaDose: 74 repeats on 208 orders in 7 days, some more than
+     * 48 h later, one order 13 times) then sends no second purchase, from any
+     * device. Meta does not dedupe two server copies with the same event_id.
+     */
+    public const BROWSER_PURCHASE_META = '_kepixel_purchase_fired_browser';
+    public const ONCE_MARKER = '__kepixel_once';
+    public const REST_NAMESPACE = 'kepixel/v1';
+    public const REST_PURCHASE_FIRED = '/purchase-fired';
+
     public static function instance(): self {
         return self::$instance ??= new self();
     }
@@ -13,6 +27,8 @@ final class Kepixel_WC_Plugin {
         Kepixel_WC_Migration::boot();
         add_action('init', [$this, 'register_settings']);
         add_action('admin_menu', [$this, 'admin_menu']);
+
+        add_action('rest_api_init', [self::class, 'register_rest_routes']);
 
         add_action('wp_login', [$this, 'mark_login'], 10, 2);
         add_action('user_register', [$this, 'mark_signup'], 10, 1);
@@ -381,8 +397,13 @@ final class Kepixel_WC_Plugin {
                 // silently dropped from Meta/Google/Snap/GA4.
                 $is_confirmed = $order->has_status(['processing', 'completed']);
                 $server_can_follow_up = Kepixel_WC_Server_Events::can_deliver();
-                if ($order_context === 'order_received' && ($is_confirmed || (!$server_can_follow_up && !$order->has_status(['failed', 'cancelled', 'trash'])))) {
-                    $events[] = Kepixel_WC_Data::envelope('purchase', [
+                // 2.3.11: once per order. A purchase the browser already
+                // reported (or the server channel already delivered, same
+                // event_id) is not sent again when the page is reopened.
+                $already_sent = self::purchase_already_sent($order);
+                if (!$already_sent && $order_context === 'order_received' && ($is_confirmed || (!$server_can_follow_up && !$order->has_status(['failed', 'cancelled', 'trash'])))) {
+                    $once = self::once_marker($order);
+                    $events[] = $once + Kepixel_WC_Data::envelope('purchase', [
                         'transaction_id' => (string) $order->get_order_number(),
                         'currency' => $order->get_currency(),
                         'value' => (float) $order->get_total(),
@@ -396,7 +417,7 @@ final class Kepixel_WC_Plugin {
                     ]), 'order:' . $order->get_id());
 
                     if ($this->order_has_booking($order)) {
-                        $events[] = Kepixel_WC_Data::envelope('booking_confirmed', [
+                        $events[] = self::once_marker($order, 'booking') + Kepixel_WC_Data::envelope('booking_confirmed', [
                             'transaction_id' => (string) $order->get_order_number(),
                             'currency' => $order->get_currency(),
                             'value' => (float) $order->get_total(),
@@ -466,10 +487,24 @@ final class Kepixel_WC_Plugin {
         // fallback flushes them anyway if it never loads. The per-view
         // event_id is still minted here, once per view.
         $js .= 'window.KEPIXEL_WC_EMIT=window.KEPIXEL_WC_EMIT||function(e){if(!e.attribution&&window.KEPIXEL_WC_ATTRIBUTION&&typeof window.KEPIXEL_WC_ATTRIBUTION.get==="function"){e.attribution=window.KEPIXEL_WC_ATTRIBUTION.get();}if(window.KEPIXEL_WC_USER_DATA&&typeof window.KEPIXEL_WC_USER_DATA.get==="function"){var u=window.KEPIXEL_WC_USER_DATA.get();if(u&&Object.keys(u).length){e.user_data=Object.assign({},e.user_data||{},u);}}if(!e.session_id&&window.KEPIXEL_WC_SESSION&&typeof window.KEPIXEL_WC_SESSION.get==="function"){var s=window.KEPIXEL_WC_SESSION.get();if(s&&s.session_id){e.session_id=s.session_id;}}if(window.KEPIXEL_WC_COOKIES&&typeof window.KEPIXEL_WC_COOKIES.get==="function"){var c=window.KEPIXEL_WC_COOKIES.get();if(c&&Object.keys(c).length){e.cookies=Object.assign({},e.cookies||{},c);}}window.dataLayer.push({ecommerce:null});window.dataLayer.push(e);};';
+        // 2.3.11 once per order. An event carrying ONCE_MARKER is skipped when
+        // this browser already sent it. Otherwise it is registered by
+        // event_id, and the order is marked only when the KePixel relay
+        // transport (window.kepixelSendEvent, injected by the KePixel Event
+        // Relay tag) really took it: its delivery callback says accepted
+        // (transport 2.x/3.x), or it returned true (1.x, no callback). A tag
+        // held back by consent, a blocked GTM or a failed request never
+        // calls it, so nothing is marked and the next real view still sends.
+        // Marking = remember in this browser + a beacon to the site, which
+        // sets the order flag (second device, cleared browser).
+        $js .= 'window.KEPIXEL_WC_ONCE_PENDING=window.KEPIXEL_WC_ONCE_PENDING||{};';
+        $js .= 'window.KEPIXEL_WC_ONCE_SEEN=window.KEPIXEL_WC_ONCE_SEEN||function(k){try{return !!(window.localStorage&&window.localStorage.getItem("kepixel_once:"+k));}catch(x){return false;}};';
+        $js .= 'window.KEPIXEL_WC_ONCE_ACK=window.KEPIXEL_WC_ONCE_ACK||function(o){if(!o||o.done){return;}o.done=true;try{if(window.localStorage){window.localStorage.setItem("kepixel_once:"+o.k,String(Date.now()));}}catch(x){}if(!o.u){return;}var u=o.u+(o.u.indexOf("?")===-1?"?":"&")+"order_id="+encodeURIComponent(o.o)+"&key="+encodeURIComponent(o.y);try{var n=window.navigator;if(n&&typeof n.sendBeacon==="function"&&n.sendBeacon(u)){return;}if(typeof window.fetch==="function"){window.fetch(u,{method:"POST",keepalive:true,credentials:"omit"});}}catch(x){}};';
+        $js .= '(function(w){if(w.__kepixelOnceHook){return;}w.__kepixelOnceHook=true;function wrap(fn){if(typeof fn!=="function"||fn.__kepixelOnce){return fn;}var g=function(env,url,path,cb){var o=env&&typeof env==="object"?w.KEPIXEL_WC_ONCE_PENDING[String(env.event_id||"")]:null;if(!o){return fn.apply(this,arguments);}var withCb=fn.length>=4||!!fn["__kpxVersion"];if(withCb){return fn.call(this,env,url,path,function(p){if(p&&p.accepted===true){w.KEPIXEL_WC_ONCE_ACK(o);}if(typeof cb==="function"){cb(p);}});}return fn.apply(this,arguments);};g.__kepixelOnce=true;if(fn["__kpxVersion"]){g["__kpxVersion"]=fn["__kpxVersion"];}return g;}var cur=wrap(w.kepixelSendEvent);try{Object.defineProperty(w,"kepixelSendEvent",{configurable:true,enumerable:true,get:function(){return cur;},set:function(v){cur=wrap(v);}});}catch(x){}})(window);';
         $js .= 'window.KEPIXEL_WC_PENDING=window.KEPIXEL_WC_PENDING||[];';
         $js .= 'window.KEPIXEL_WC_FLUSH=window.KEPIXEL_WC_FLUSH||function(){var q=window.KEPIXEL_WC_PENDING||[];window.KEPIXEL_WC_PENDING=[];for(var i=0;i<q.length;i++){window.KEPIXEL_WC_EMIT(q[i]);}};';
         foreach ($events as $event) {
-            $js .= '(function(e){if(e.' . Kepixel_WC_Data::PER_VIEW_ID_MARKER . '===true){var id=window.KEPIXEL_WC_EVENT_ID();e.event_id=id;if(e.kepixel&&typeof e.kepixel==="object"){e.kepixel.event_id=id;}}delete e.' . Kepixel_WC_Data::PER_VIEW_ID_MARKER . ';if(window.KEPIXEL_WC_SESSION){window.KEPIXEL_WC_EMIT(e);}else{window.KEPIXEL_WC_PENDING.push(e);}})(' . wp_json_encode($event, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) . ');';
+            $js .= '(function(e){var o=e.' . self::ONCE_MARKER . ';delete e.' . self::ONCE_MARKER . ';if(o){if(window.KEPIXEL_WC_ONCE_SEEN(o.k)){return;}window.KEPIXEL_WC_ONCE_PENDING[String(e.event_id||"")]=o;}if(e.' . Kepixel_WC_Data::PER_VIEW_ID_MARKER . '===true){var id=window.KEPIXEL_WC_EVENT_ID();e.event_id=id;if(e.kepixel&&typeof e.kepixel==="object"){e.kepixel.event_id=id;}}delete e.' . Kepixel_WC_Data::PER_VIEW_ID_MARKER . ';if(window.KEPIXEL_WC_SESSION){window.KEPIXEL_WC_EMIT(e);}else{window.KEPIXEL_WC_PENDING.push(e);}})(' . wp_json_encode($event, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) . ');';
         }
         $js .= 'if(window.KEPIXEL_WC_PENDING.length){setTimeout(window.KEPIXEL_WC_FLUSH,3000);}';
         // JSON_HEX_TAG: a product/customer name containing "</script>" can
@@ -500,6 +535,64 @@ final class Kepixel_WC_Plugin {
         if (!$product instanceof WC_Product) return $link;
         $json = esc_attr(wp_json_encode(Kepixel_WC_Data::item($product, (int) ($row['quantity'] ?? 1))));
         return preg_replace('/<a\s/', '<a data-kpx-item="' . $json . '" ', $link, 1) ?: $link;
+    }
+
+    /** True when this order's purchase was already sent (browser report
+     *  or server-channel delivery, which shares the same event_id). */
+    public static function purchase_already_sent(WC_Order $order): bool {
+        $browser = $order->get_meta(self::BROWSER_PURCHASE_META, true);
+        if ($browser !== '' && $browser !== null && $browser !== false) return true;
+        return Kepixel_WC_Server_Events::purchase_delivered($order);
+    }
+
+    /** Browser-side once-per-order data for one event (removed before the
+     *  dataLayer push). Only the order (number) and its own order key, which
+     *  the buyer already has in the thank-you URL, are exposed. */
+    private static function once_marker(WC_Order $order, string $kind = 'purchase'): array {
+        $marker = [
+            'k' => $kind . ':' . Kepixel_WC_Settings::all()['site_id'] . ':' . $order->get_id(),
+        ];
+        // Only the purchase reports back to the site; booking_confirmed rides
+        // on the same order flag (purchase_already_sent skips both).
+        if ($kind === 'purchase') {
+            $marker['u'] = esc_url_raw(rest_url(self::REST_NAMESPACE . self::REST_PURCHASE_FIRED));
+            $marker['o'] = (string) $order->get_id();
+            $marker['y'] = (string) $order->get_order_key();
+        }
+        return [self::ONCE_MARKER => $marker];
+    }
+
+    public static function register_rest_routes(): void {
+        register_rest_route(self::REST_NAMESPACE, self::REST_PURCHASE_FIRED, [
+            'methods' => 'POST',
+            // Public on purpose (a guest buyer has no login): the request
+            // must carry the order's own secret order key.
+            'permission_callback' => '__return_true',
+            'args' => [
+                'order_id' => ['required' => true, 'sanitize_callback' => 'absint'],
+                'key' => ['required' => true, 'sanitize_callback' => 'sanitize_text_field'],
+            ],
+            'callback' => static function ($request) {
+                $status = self::mark_purchase_fired((int) $request->get_param('order_id'), (string) $request->get_param('key'));
+                return new WP_REST_Response(null, $status);
+            },
+        ]);
+    }
+
+    /** 204 = flagged (or already flagged), 404 = no such order or wrong key.
+     *  Never reveals which of the two. */
+    public static function mark_purchase_fired(int $order_id, string $key): int {
+        // WooCommerce order keys are wc_order_<random>: anything not shaped
+        // like one is refused before any database lookup.
+        if ($order_id <= 0 || !preg_match('/^wc_[A-Za-z0-9_]{1,80}$/', $key) || !function_exists('wc_get_order')) return 404;
+        $order = wc_get_order($order_id);
+        if (!$order instanceof WC_Order || !hash_equals((string) $order->get_order_key(), $key)) return 404;
+        $current = $order->get_meta(self::BROWSER_PURCHASE_META, true);
+        if ($current === '' || $current === null || $current === false) {
+            $order->update_meta_data(self::BROWSER_PURCHASE_META, (string) time());
+            $order->save_meta_data();
+        }
+        return 204;
     }
 
     private function can_expose_order(WC_Order $order): bool {
