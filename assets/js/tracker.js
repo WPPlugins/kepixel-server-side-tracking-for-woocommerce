@@ -1113,6 +1113,13 @@
     } catch (e) {}
   }
 
+  // WooCommerce's own forms (update cart, coupon, shipping calculator, track an
+  // order, account details, password reset, pay for order, confirm email) and WordPress's comment / product
+  // review form are not leads.
+  var STORE_FORMS =
+    'form.woocommerce-cart-form,form.checkout_coupon,form.woocommerce-form-coupon,form.woocommerce-shipping-calculator,' +
+    'form.woocommerce-form-track-order,form.track_order,form.woocommerce-EditAccountForm,form.woocommerce-ResetPassword,' +
+    'form.lost_reset_password,form#order_review,form#add_payment_method,form.woocommerce-verify-email,form#commentform';
   function ignoredForm(form) {
     if (!form) return true;
     var marker = ((form.id || '') + ' ' + (form.className || '')).toLowerCase();
@@ -1120,9 +1127,11 @@
       !!(
         form.matches &&
         form.matches(
-          'form.cart,form.checkout,.woocommerce-form-login,.woocommerce-form-register,.search-form,[role="search"]'
+          'form.cart,form.checkout,.woocommerce-form-login,.woocommerce-form-register,.search-form,[role="search"],' +
+            STORE_FORMS
         )
-      ) || /login|register|search/.test(marker)
+      ) ||
+      !!(form.querySelector && form.querySelector('.woocommerce-address-fields')) || /login|register|search/.test(marker)
     );
   }
 
