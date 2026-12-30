@@ -4,7 +4,7 @@ Tags: server-side tracking, conversion api, woocommerce, google tag manager, met
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 2.3.12
+Stable tag: 2.3.13
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,9 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 
 == Changelog ==
 
+= 2.3.13 =
+* WhatsApp: clicks on floating chat buttons (Click to Chat, Joinchat, QL WhatsApp) are now counted, not only plain WhatsApp links.
+
 = 2.3.12 =
 * Forms: WooCommerce's own forms (update cart, coupon, shipping calculator, order tracking, account details, address, password reset) and the comment / product review form no longer count as a form lead.
 
@@ -130,6 +133,9 @@ All JavaScript in this plugin (`assets/js/tracker.js` and the small inline scrip
 * Includes every 2.2.0 fix: checkout email/phone capture for abandoned-cart emails, cash-on-delivery and bank-transfer purchases always tracked, unique event ids per visit with page caching, and GA4 client id capture.
 
 == Upgrade Notice ==
+
+= 2.3.13 =
+Clicks on floating WhatsApp buttons are now counted. No settings change.
 
 = 2.3.12 =
 Cart, coupon and account forms are no longer counted as leads. No settings change.

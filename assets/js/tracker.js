@@ -714,6 +714,46 @@
     });
     return payload;
   }
+  var WHATSAPP_WIDGET_SELECTOR =
+    '#ht-ctc-chat,.ht-ctc-chat,.joinchat__button,.joinchat__open,.wa__button,.qlwapp__button,[data-kpx-whatsapp]';
+  // Joinchat and QL WhatsApp can open a small chat box first. That button only
+  // opens the box; the send button inside it is the one that opens WhatsApp.
+  function opensChatBoxOnly(el) {
+    var toggle =
+      el.matches && el.matches('.joinchat__button,.qlwapp__button--bubble') && el.closest('.joinchat,.qlwapp');
+    return !!(toggle && toggle.querySelector('.joinchat__chatbox,.joinchat__box,.qlwapp__box'));
+  }
+  // Click to Chat keeps its whole greeting dialog inside the widget. Then only
+  // these open WhatsApp: the dialog's send button, once the visitor has opted
+  // in where the site asks for it; ticking that opt-in box; and a chat
+  // shortcode placed in the greeting text. Any other click opens or closes the
+  // dialog, or shows the opt-in box.
+  function greetingClickOpensNothing(el, target) {
+    if (!el.matches || !el.matches('#ht-ctc-chat,.ht-ctc-chat')) return false;
+    if (!el.querySelector('.ht_ctc_chat_greetings_box')) return false;
+    if (target.closest('.ht-ctc-sc-chat')) return false;
+    var optIn = el.querySelector('#ctc_opt');
+    if (optIn && target === optIn) return !optIn.checked;
+    if (!target.closest('.ht_ctc_chat_greetings_box_link')) return true;
+    return !!(optIn && !optIn.checked && !ctcOptedInBefore());
+  }
+  function ctcOptedInBefore() {
+    try {
+      return !!(parse(w.localStorage.getItem('ht_ctc_storage')) || {}).g_optin;
+    } catch (e) {
+      return false;
+    }
+  }
+  function whatsappWidgetNumber(el) {
+    var direct = el.getAttribute && (el.getAttribute('data-number') || el.getAttribute('data-kpx-whatsapp'));
+    if (direct) return direct;
+    try {
+      if (w.ht_ctc_chat_var && w.ht_ctc_chat_var.number) return w.ht_ctc_chat_var.number;
+      if (w.joinchat_obj && w.joinchat_obj.settings && w.joinchat_obj.settings.telephone)
+        return w.joinchat_obj.settings.telephone;
+    } catch (e) {}
+    return '';
+  }
   function push(name, ecommerce, extra, key, windowMs) {
     key = key || name + ':' + JSON.stringify(ecommerce || {});
     var now = Date.now(),
@@ -1255,6 +1295,39 @@
   d.addEventListener(
     'click',
     function (event) {
+      // Floating WhatsApp chat widgets (Click to Chat / HoliThemes, Joinchat,
+      // WP Social Chat, QL WhatsApp) render a <div>, not an <a href="wa.me">,
+      // and open WhatsApp from script -- the anchor check below never sees
+      // them, so their clicks were never tracked (Kifayat 2026-12-01).
+      var widget =
+        features.contact_clicks && event.target && event.target.closest
+          ? event.target.closest(WHATSAPP_WIDGET_SELECTOR)
+          : null;
+      // A real link, the widget itself or one inside it, is handled by the
+      // anchor path below, which reads the number from the link.
+      if (widget && widget.getAttribute && widget.getAttribute('href')) widget = null;
+      var innerLink = widget && event.target.closest('a[href]');
+      if (innerLink && (innerLink === widget || (widget.contains && widget.contains(innerLink)))) widget = null;
+      if (widget && (opensChatBoxOnly(widget) || greetingClickOpensNothing(widget, event.target))) return;
+      if (widget) {
+        var widgetPhone = normalizePhone(String(whatsappWidgetNumber(widget) || '').replace(/\D/g, ''));
+        push(
+          'whatsapp_click',
+          {},
+          {
+            contact: {
+              method: 'whatsapp',
+              destination_phone: widgetPhone,
+              button_text: textOf(widget),
+              link_url: widgetPhone ? 'https://wa.me/' + widgetPhone : '',
+              has_prefilled_message: false
+            }
+          },
+          'whatsapp:widget',
+          60000
+        );
+        return;
+      }
       var node =
         event.target && event.target.closest ? event.target.closest('a,button,[role="button"]') : null;
       if (!node) return;
